@@ -112,3 +112,23 @@ describe("local persistence and backup", () => {
     );
   });
 });
+
+it.each([false, true])(
+  "keeps renamed and restored cases independent (overwrite=%s)",
+  (overwrite) => {
+    const original = { ...emptyCase(), caseCode: "A" };
+    const renamed = { ...original, caseCode: "B" };
+    const merged = mergeBackup([original], [renamed], overwrite);
+    expect(merged.map((c) => c.caseCode)).toEqual(["B", "A"]);
+    expect(merged[0].id).toBe(renamed.id);
+    expect(merged[1].id).not.toBe(original.id);
+  },
+);
+
+it("repairs duplicate IDs in previously saved cases on load", async () => {
+  const a = { ...emptyCase(), caseCode: "A" };
+  await saveAll([a, { ...a, caseCode: "B" }], []);
+  const records = await loadCases();
+  expect(records[0].id).toBe(a.id);
+  expect(records[1].id).not.toBe(a.id);
+});
