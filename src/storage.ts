@@ -7,6 +7,7 @@ import {
   emptyMedication,
   emptyTreatments,
   emptyViralHepatitis,
+  uid,
   SCHEMA_VERSION,
 } from "./model";
 import type { Backup, CaseRecord, Facility } from "./types";
@@ -196,11 +197,29 @@ async function writeValues(values: Record<string, unknown>): Promise<void> {
   db.close();
 }
 
+// Keep the first owner of each ID, including when restoring a renamed case.
+function uniqueCaseIds(records: CaseRecord[]) {
+  const reserved = new Set(records.map((item) => item.id));
+  const seen = new Set<string>();
+  return records.map((item) => {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      return item;
+    }
+    let id = uid("case");
+    while (reserved.has(id)) id = uid("case");
+    reserved.add(id);
+    return { ...item, id };
+  });
+}
+
 export async function loadCases(): Promise<CaseRecord[]> {
   const raw = await readValue<unknown[]>("cases", []);
   if (!Array.isArray(raw))
     throw new Error("保存済み症例データを読み取れませんでした。");
-  return raw.map(migrateCase).map((item) => caseSchema.parse(item));
+  return uniqueCaseIds(
+    raw.map(migrateCase).map((item) => caseSchema.parse(item)),
+  );
 }
 
 export async function loadFacilities(): Promise<Facility[]> {
@@ -365,13 +384,16 @@ export function mergeBackup(
   overwrite: boolean,
 ) {
   if (!overwrite) {
-    return [
+    return uniqueCaseIds([
       ...existing,
       ...incoming.filter(
         (item) => !existing.some((saved) => saved.caseCode === item.caseCode),
       ),
-    ];
+    ]);
   }
   const codes = new Set(incoming.map((item) => item.caseCode));
-  return [...existing.filter((item) => !codes.has(item.caseCode)), ...incoming];
+  return uniqueCaseIds([
+    ...existing.filter((item) => !codes.has(item.caseCode)),
+    ...incoming,
+  ]);
 }
