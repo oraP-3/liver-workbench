@@ -92,3 +92,54 @@ test("初回読込後にオフラインでアプリシェルを再表示でき�
     page.getByText("Liver Workbench", { exact: true }),
   ).toBeVisible();
 });
+
+test("番号変更前のバックアップを復元しても保存・削除が別々にできる", async ({
+  page,
+}) => {
+  await page.goto("./");
+  const click = (name: string) =>
+    page
+      .getByRole("button", {
+        name,
+        exact: name !== "バックアップ" && name !== "症例一覧",
+      })
+      .first()
+      .click();
+  const code = page.getByLabel(/症例整理番号/).first();
+  await code.fill("TEST-A");
+  await click("保存");
+  await expect(
+    page.getByText("症例をこのブラウザ内に保存しました。"),
+  ).toBeVisible();
+  await click("通知を閉じる");
+  await click("バックアップ");
+  const download = page.waitForEvent("download");
+  await click("JSONを保存");
+  const file = await (await download).path();
+  await click("閉じる");
+  await code.fill("TEST-B");
+  await click("バックアップ");
+  await page.locator("input[type=file]").setInputFiles(file);
+  await click("インポートを実行");
+  await expect(page.getByText(/保存してから復元/)).toBeVisible();
+  await click("閉じる");
+  await click("保存");
+  await click("通知を閉じる");
+  await click("バックアップ");
+  await page.locator("input[type=file]").setInputFiles(file);
+  await click("インポートを実行");
+  await expect(
+    page.getByText("バックアップをインポートしました。"),
+  ).toBeVisible();
+  await click("通知を閉じる");
+  await expect(code).toHaveValue("TEST-B");
+  await click("保存");
+  await click("通知を閉じる");
+  await click("症例一覧");
+  const rows = page.locator(".case-list article");
+  await expect(rows).toHaveCount(2);
+  page.once("dialog", (d) => d.accept());
+  await rows.filter({ hasText: "TEST-A" }).getByText("削除").click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("TEST-B");
+});
