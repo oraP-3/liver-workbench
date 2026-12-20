@@ -31,6 +31,7 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [demo, setDemo] = useState(false);
   const [modal, setModal] = useState<ModalId>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -49,13 +50,14 @@ export function App() {
         if (storedFacilities[0]) setSelectedFacilityId(storedFacilities[0].id);
         if (storedCases[0]) setRecord(structuredClone(storedCases[0]));
       })
-      .catch((error: unknown) =>
+      .catch((error: unknown) => {
+        setLoadFailed(true);
         setNotice(
           error instanceof Error
             ? error.message
             : "保存データを読み取れませんでした。",
-        ),
-      )
+        );
+      })
       .finally(() => setLoading(false));
     const update = () => setUpdateAvailable(true);
     window.addEventListener("lw-update", update);
@@ -159,6 +161,13 @@ export function App() {
     unknown: "未入力",
   }[record.demographics.sex];
 
+  if (loadFailed)
+    return (
+      <div role="alert">
+        {notice}{" "}
+        データ保護のため操作を停止しました。ブラウザのデータを削除せず、再読み込みしてください。
+      </div>
+    );
   if (loading)
     return <div className="loading">Liver Workbenchを読み込んでいます…</div>;
 
@@ -368,8 +377,16 @@ export function App() {
           facilities={facilities}
           onClose={() => setModal(null)}
           onImported={async (updatedCases, updatedFacilities) => {
+            if (dirty)
+              throw new Error(
+                "未保存の編集があります。保存してから復元してください。",
+              );
             await saveAll(updatedCases, updatedFacilities);
             setCases(updatedCases);
+            const active = updatedCases.find(
+              (item) => item.caseCode === record.caseCode,
+            );
+            if (!demo && record.caseCode && active) switchCase(active);
             setFacilities(updatedFacilities);
             setNotice("バックアップをインポートしました。");
             setModal(null);
@@ -533,7 +550,7 @@ function BackupModal({
   cases: CaseRecord[];
   facilities: Facility[];
   onClose: () => void;
-  onImported: (cases: CaseRecord[], facilities: Facility[]) => void;
+  onImported: (cases: CaseRecord[], facilities: Facility[]) => Promise<void>;
 }) {
   const [lastExport, setLastExport] = useState<string | null>(null);
   const [incoming, setIncoming] = useState<Backup | null>(null);
@@ -563,7 +580,7 @@ function BackupModal({
     await noteExport(backup.exportedAt);
     setLastExport(backup.exportedAt);
   };
-  const importNow = () => {
+  const importNow = async () => {
     if (!incoming) return;
     if (overwrite && collisions.length > 0 && !confirmOverwrite)
       return setError("上書きの明示確認が必要です。");
@@ -573,7 +590,16 @@ function BackupModal({
         (item) => !facilities.some((saved) => saved.id === item.id),
       ),
     ];
-    onImported(mergeBackup(incoming.cases, cases, overwrite), mergedFacilities);
+    try {
+      await onImported(
+        mergeBackup(incoming.cases, cases, overwrite),
+        mergedFacilities,
+      );
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "復元できませんでした。",
+      );
+    }
   };
   return (
     <Modal title="バックアップ" onClose={onClose} wide>
@@ -603,11 +629,17 @@ function BackupModal({
           onChange={async (event) => {
             setError("");
             setIncoming(null);
-            const file = event.target.files?.[0];
+            setOverwrite(false);
+            setConfirmOverwrite(false);
+            const input = event.currentTarget;
+            const file = input.files?.[0];
             if (!file) return;
             try {
-              setIncoming(validateBackup(await file.text()));
+              const content = await file.text();
+              if (input.files?.[0] === file)
+                setIncoming(validateBackup(content));
             } catch (reason) {
+              if (input.files?.[0] !== file) return;
               setError(
                 reason instanceof Error
                   ? reason.message
